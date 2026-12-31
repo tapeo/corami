@@ -4,7 +4,7 @@ From nothing to an agent working on your project, with a live preview you open f
 
 You need:
 
-- a Linux server with a public IPv4, Ubuntu 22.04+ or Debian 12+. A small VPS is fine: 2 vCPU, 4 GB of RAM and 40 GB of disk start to be comfortable, 4 vCPU and 8 GB if it also builds Android apps
+- a server: a Linux server with a public IPv4 (Ubuntu 22.04+ or Debian 12+; a small VPS is fine: 2 vCPU, 4 GB of RAM and 40 GB of disk start to be comfortable, 4 vCPU and 8 GB if it also builds Android apps), or a Mac that stays on and logged in, with the [Tailscale](https://tailscale.com) app installed and connected, Remote Login on and the command line developer tools installed
 - a [Tailscale](https://tailscale.com) account, free for personal use
 - a laptop, and optionally a phone
 - the toolchain of your project (Node, pnpm, Flutter...) on the machines where it runs: Corami does not install it
@@ -41,6 +41,12 @@ corami doctor
 
 What each step of the setup does, and how to run one again: [CLI reference](cli.md#setup).
 
+### On a Mac
+
+Log in to the Mac at the keyboard and run the install script as your account, never with sudo: the agent runs with that account, so it reaches your files and its tools, Xcode and the keychain included. The setup verifies that the Tailscale app is installed and connected and that Remote Login is on, then installs the daemon and the git alignment service as LaunchAgents of your account. The projects live in `~/projects` of your account, so keep them out of Documents, Desktop and Downloads, which macOS protects. On the clients, add their key with `ssh-copy-id <user>@<mac>.<your-tailnet>.ts.net`: there is no Tailscale SSH on a Mac server.
+
+The limits of a Mac server: after a reboot the services come back when someone logs in, and a laptop that sleeps stops answering (keep the Mac awake with `sudo pmset -a sleep 0`, which `corami doctor` suggests). Choose a standard account, not an administrator, if the Mac is dedicated to the server: [security.md](security.md#a-mac-as-the-server).
+
 ## 2. Laptop
 
 Install [Tailscale](https://tailscale.com/download) and sign in with the same account: `tailscale status` must list the server. On macOS, if the `tailscale` command is missing, turn on the command line integration in the app settings, or use `brew install tailscale`. Then:
@@ -58,6 +64,8 @@ irm https://github.com/tapeo/corami/releases/latest/download/install.ps1 | iex
 The setup finds the server in your tailnet and asks you to confirm it. Open a new terminal and run `corami doctor`.
 
 ### Tailscale SSH and the periodic check
+
+This is for a Linux server, where clients enter with Tailscale SSH. A Mac server has Remote Login and keys, with no periodic check.
 
 The default SSH policy of a tailnet asks for a check: every 12 hours Tailscale opens a browser page before the next ssh connection goes through. Corami runs ssh in batch mode, so `corami project add` and the sync stop until the check is approved. `corami doctor` says when this policy is on:
 
@@ -117,7 +125,7 @@ systemctl --user enable --now opencode-serve
 tailscale serve --bg --https=4096 http://127.0.0.1:4096
 ```
 
-From the laptop: `opencode attach https://your-server.<your-tailnet>.ts.net:4096`. A web UI on top of it, such as OpenChamber, takes the same steps with its own port and opens in the browser, phone included. Terminal-only harnesses, such as Claude Code, run over SSH on the server, inside tmux.
+From the laptop: `opencode attach https://your-server.<your-tailnet>.ts.net:4096`. A web UI on top of it, such as OpenChamber, takes the same steps with its own port and opens in the browser, phone included. Terminal-only harnesses, such as Claude Code, run over SSH on the server, inside tmux. On a Mac server there is no systemd: run the harness as a LaunchAgent of your account, or in tmux, and publish it with the same `tailscale serve` command.
 
 A port published with `tailscale serve` is reachable by everyone in your tailnet. A tailnet used only by you is fine; otherwise restrict access with a Tailscale ACL, and keep the password of the agent. [security.md](security.md#people-in-your-tailnet) has the details.
 
@@ -178,7 +186,7 @@ Start with `corami doctor`: it says what is missing and the step that fixes it.
 | Symptom | Where to look |
 |---|---|
 | `server_unreachable` from a client | `corami doctor` on the server; is Tailscale up on both sides? |
-| `Cannot read the home directory` from `corami project add`, or a sync that stops | The Tailscale SSH check expired: `corami doctor` reports it, and the fix of the import carries the link to open ([policy](#tailscale-ssh-and-the-periodic-check)) |
+| `Cannot read the home directory` from `corami project add`, or a sync that stops | On a Linux server the Tailscale SSH check expired: `corami doctor` reports it, and the fix of the import carries the link to open ([policy](#tailscale-ssh-and-the-periodic-check)). On a Mac server check Remote Login and the key with `ssh-copy-id` (`macos.remote_login` in `corami doctor`) |
 | The preview does not open | `corami serve ls`: does it answer? `journalctl --user -u <project>-web` |
 | A page loads half styled | The dev server needs the Tailscale name in its allowed origins, e.g. `allowedDevOrigins` in Next.js ([previews.md](previews.md#dev-servers-that-check-the-host-header)) |
 | The preview answers on the wrong port | `corami serve <port>` again: the URL stays the same |

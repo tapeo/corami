@@ -2,10 +2,10 @@ import { join } from 'node:path';
 
 import { homeDirectory, readGlobalConfig } from '@/core/config.ts';
 import { CoramiError } from '@/core/errors.ts';
-import { run } from '@/core/exec.ts';
 import { isRelationStatus, parseGitState } from '@/core/git-align.ts';
 import type { GitOriginStatus } from '@/core/git-follow.ts';
 import type { PreviewView } from '@/core/previews.ts';
+import { homeDirectoryForUser } from '@/integrations/systemd.ts';
 
 function parseOriginStatus(value: unknown): GitOriginStatus | undefined {
   if (typeof value !== 'object' || value === null) {
@@ -69,7 +69,8 @@ export async function baseUrl(): Promise<string> {
 
 async function localToken(): Promise<string | undefined> {
   const config = await readGlobalConfig();
-  const home = config?.server_user !== undefined ? await homeFor(config.server_user) : undefined;
+  const home =
+    config?.server_user !== undefined ? await homeDirectoryForUser(config.server_user) : undefined;
   const root = join(home ?? homeDirectory(), '.corami');
   const path = join(root, 'daemon-token');
 
@@ -79,12 +80,6 @@ async function localToken(): Promise<string | undefined> {
   } catch {
     return undefined;
   }
-}
-
-async function homeFor(user: string): Promise<string | undefined> {
-  const result = await run('getent', ['passwd', user]);
-  const home = result.stdout.trim().split(':')[5];
-  return result.ok && home !== undefined && home !== '' ? home : undefined;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -112,7 +107,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new CoramiError({
       code: 'server_unreachable',
       message: `Cannot reach the Corami daemon at ${url}`,
-      fix: 'On the server: systemctl status corami-daemon. From a client: check Tailscale',
+      fix: 'On the server: corami doctor. From a client: check Tailscale',
       details: { cause: error instanceof Error ? error.message : String(error) },
     });
   }
@@ -127,7 +122,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       throw new CoramiError({
         code: 'server_unreachable',
         message: `The Corami daemon behind ${url} does not answer (HTTP ${response.status})`,
-        fix: 'On the server: systemctl --user status corami-daemon',
+        fix: 'On the server: corami doctor',
       });
     }
 
@@ -167,6 +162,11 @@ export async function projectGit(
 
 export async function health(): Promise<Record<string, unknown>> {
   return request('/v1/health');
+}
+
+export async function serverPlatform(): Promise<string | undefined> {
+  const answer = await health().catch(() => undefined);
+  return typeof answer?.platform === 'string' ? answer.platform : undefined;
 }
 
 export async function serverSupports(capability: string): Promise<boolean> {

@@ -15,6 +15,7 @@ import {
   addProject,
   findProject,
   removeProject,
+  serverPlatform,
   serverSupports,
   serverUserForSync,
 } from '@/cli/server-client.ts';
@@ -153,6 +154,7 @@ export async function runImport(options: ImportOptions): Promise<CommandResult> 
     return finish(options, steps, projectName, target, options.serverPath);
   }
 
+  const platform = await serverPlatform();
   const remote = await progress.wait('server', 'Reaching the server', () => remoteHome(user, host));
   const home = remote.home;
 
@@ -161,7 +163,7 @@ export async function runImport(options: ImportOptions): Promise<CommandResult> 
       step: 'transfer',
       status: 'failed',
       summary: `Cannot read the home directory of ${user} on the server`,
-      detail: sshFailureFix(remote.sshOutput),
+      detail: sshFailureFix(remote.sshOutput, platform, `${user}@${host}`),
     });
     return finish(options, steps, projectName, target, options.serverPath);
   }
@@ -196,6 +198,7 @@ export async function runImport(options: ImportOptions): Promise<CommandResult> 
       staging,
       folder: target,
       localHead: facts.head,
+      platform,
     }),
   );
 

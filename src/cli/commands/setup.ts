@@ -1,3 +1,5 @@
+import { userInfo } from 'node:os';
+
 import type { CommandContext, CommandSpec } from '@/cli/command.ts';
 import { CLIENT_STEPS, runClientSetup } from '@/cli/commands/setup-client.ts';
 import { runGitSetup } from '@/cli/commands/setup-git.ts';
@@ -18,6 +20,7 @@ import {
   stepPackages,
   stepPreflight,
   stepServe,
+  stepSsh,
   stepSummary,
   stepTailscale,
 } from '@/cli/commands/setup-steps.ts';
@@ -30,23 +33,11 @@ import {
   DEFAULT_SERVER_USER,
   isValidServerUser,
   type ServerStep,
+  serverSteps,
   stepIdentity,
 } from '@/core/server-user.ts';
 import { defaultRole, proposedOwner, roleChoices } from '@/core/setup-choices.ts';
 import { PROVIDERS } from '@/integrations/ssh.ts';
-
-const STEP_KINDS = [
-  'preflight',
-  'packages',
-  'tailscale',
-  'hosts',
-  'user',
-  'firewall',
-  'daemon',
-  'git-watch',
-  'serve',
-  'summary',
-] as const;
 
 type StepKind = ServerStep;
 
@@ -57,6 +48,7 @@ const STEP_ACTIVITIES: Record<StepKind, string> = {
   hosts: 'Checking /etc/hosts',
   user: 'Preparing the account that owns the projects',
   firewall: 'Configuring the firewall',
+  ssh: 'Checking Remote Login and the SSH keys',
   daemon: 'Installing and restarting the daemon',
   'git-watch': 'Restarting the git alignment service',
   serve: 'Publishing port 7420 with tailscale serve',
@@ -72,6 +64,7 @@ const STEP_RUNNERS: Record<StepKind, (context: StepContext) => Promise<StepResul
   hosts: stepHostsEntry,
   user: stepServerUser,
   firewall: stepFirewall,
+  ssh: stepSsh,
   daemon: stepDaemon,
   'git-watch': stepGitWatch,
   serve: stepServe,
@@ -90,7 +83,7 @@ async function run(context: CommandContext): Promise<{ data?: unknown; text?: st
     throw new CoramiError({
       code: 'usage',
       message: given === undefined ? 'Missing setup role' : `Unknown setup target: ${given}`,
-      fix: 'On the Linux server: corami setup server. On a client: corami setup client <server>',
+      fix: 'On the server: corami setup server. On a client: corami setup client <server>',
     });
   }
 
@@ -103,16 +96,18 @@ async function runServerSetup(
   context: CommandContext,
   prompter: Prompter | undefined,
 ): Promise<{ data?: unknown; text?: string }> {
+  rejectFlagsNotOnMacos(context);
   const dryRun = booleanFlag(context.args, 'dry-run');
   const only = stringFlag(context.args, 'step');
   const withFirewall = booleanFlag(context.args, 'firewall');
-  const steps = only === undefined ? STEP_KINDS : STEP_KINDS.filter((kind) => kind === only);
+  const available = serverSteps(process.platform);
+  const steps = only === undefined ? available : available.filter((kind) => kind === only);
 
   if (steps.length === 0) {
     throw new CoramiError({
       code: 'usage',
       message: `Unknown step: ${only ?? ''}`,
-      fix: `Available steps: ${STEP_KINDS.join(', ')}`,
+      fix: `Available steps on this machine: ${available.join(', ')}`,
     });
   }
 
@@ -181,11 +176,45 @@ async function runServerSetup(
   };
 }
 
+function rejectFlagsNotOnMacos(context: CommandContext): void {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const given: string[] = [];
+
+  if (booleanFlag(context.args, 'firewall')) {
+    given.push('--firewall');
+  }
+
+  if (stringFlag(context.args, 'hostname') !== undefined) {
+    given.push('--hostname');
+  }
+
+  if (stringFlag(context.args, 'auth-key') !== undefined) {
+    given.push('--auth-key');
+  }
+
+  const user = stringFlag(context.args, 'user');
+
+  if (user !== undefined && user !== userInfo().username) {
+    given.push('--user');
+  }
+
+  if (given.length > 0) {
+    throw new CoramiError({
+      code: 'usage',
+      message: `${given.join(', ')} ${given.length === 1 ? 'is' : 'are'} not used on macOS`,
+      fix: 'On a Mac the server runs as the account of the setup, the Tailscale app connects itself and macOS controls the machine name and firewall',
+    });
+  }
+}
+
 async function chooseRole(prompter: Prompter): Promise<string> {
   const choices = roleChoices(process.platform);
 
   if (choices.length === 1) {
-    prompter.say('Only a Linux machine can be the server: setting up this machine as a client.');
+    prompter.say('Only Linux and macOS can be the server: setting up this machine as a client.');
     return 'client';
   }
 
@@ -295,7 +324,10 @@ async function buildStepContext(context: CommandContext, dryRun: boolean): Promi
     serverUser,
     fqdn: stringFlag(context.args, 'fqdn') ?? existing?.server_host,
     ownerLogin: stringFlag(context.args, 'owner') ?? existing?.owner_login,
-    authKey: stringFlag(context.args, 'auth-key') ?? process.env.CORAMI_TAILSCALE_AUTHKEY,
+    authKey:
+      process.platform === 'darwin'
+        ? undefined
+        : (stringFlag(context.args, 'auth-key') ?? process.env.CORAMI_TAILSCALE_AUTHKEY),
     dryRun,
   };
 
@@ -312,6 +344,10 @@ async function buildStepContext(context: CommandContext, dryRun: boolean): Promi
 }
 
 function resolveServerUser(context: CommandContext, configured: string | undefined): string {
+  if (process.platform === 'darwin') {
+    return userInfo().username;
+  }
+
   const user = stringFlag(context.args, 'user') ?? configured ?? DEFAULT_SERVER_USER;
 
   if (!isValidServerUser(user)) {
@@ -400,7 +436,7 @@ export const setupCommand: CommandSpec = {
   actions: [
     {
       name: 'server',
-      summary: 'Sets up the Linux server: Tailscale, the account of the projects, HTTPS, services',
+      summary: 'Sets up the server: Tailscale, the account of the projects, HTTPS, services',
       usage: 'corami setup server [--owner <login>] [--user <user>] [--firewall] [--step <step>]',
       flags: [
         {
@@ -419,7 +455,8 @@ export const setupCommand: CommandSpec = {
         {
           name: 'step',
           value: 'step',
-          description: `Runs a single step: ${STEP_KINDS.join(', ')}`,
+          description:
+            'Runs a single step: preflight, packages, tailscale, hosts, user, firewall, ssh, daemon, git-watch, serve, summary',
         },
         { name: 'firewall', description: 'Closes public SSH, enter with Tailscale SSH' },
         DRY_RUN_FLAG,
@@ -428,6 +465,7 @@ export const setupCommand: CommandSpec = {
         'corami setup server --owner me@example.com',
         'corami setup server --firewall',
         'corami setup server --step daemon',
+        'corami setup server --owner me@example.com --fqdn macmini.tail1a2b3c.ts.net',
       ],
       run: (context) => runServerSetup(context, prompterFor(context)),
     },

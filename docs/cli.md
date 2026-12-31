@@ -17,10 +17,10 @@ Commands of v1. A command that does several things has actions, as in `corami sy
 | Command | Where | Description |
 |---|---|---|
 | `corami setup` | all | in a terminal: asks what the machine is, then runs the setup of that role |
-| `corami setup server [--owner <login>] [--user <user>]` | server, as root | idempotent setup: Tailscale, the account that owns the projects, HTTPS, the `corami-daemon` and `corami-git-watch` services |
-| `corami setup server [--hostname <name>] [--auth-key <key>] [--fqdn <name>]` | server, as root | the name of the machine on Tailscale (`corami` by default), a Tailscale authentication key instead of the login link, the MagicDNS name when already known |
-| `corami setup server --firewall` | server | closes public SSH: you enter with Tailscale SSH |
-| `corami setup server --step <step>` | server | runs a single step: `preflight`, `packages`, `tailscale`, `hosts`, `user`, `firewall`, `daemon`, `git-watch`, `serve`, `summary` |
+| `corami setup server [--owner <login>] [--user <user>]` | server: on Linux as root, on macOS as your account | idempotent setup: Tailscale, the account that owns the projects, HTTPS, the `corami-daemon` and `corami-git-watch` services |
+| `corami setup server [--hostname <name>] [--auth-key <key>] [--fqdn <name>]` | server, Linux only for `--hostname` and `--auth-key` | the name of the machine on Tailscale (`corami` by default), a Tailscale authentication key instead of the login link, the MagicDNS name when already known |
+| `corami setup server --firewall` | server, Linux | closes public SSH: you enter with Tailscale SSH |
+| `corami setup server --step <step>` | server | runs a single step. Linux: `preflight`, `packages`, `tailscale`, `hosts`, `user`, `firewall`, `daemon`, `git-watch`, `serve`, `summary`; macOS: `preflight`, `tailscale`, `ssh`, `daemon`, `git-watch`, `serve`, `summary` |
 | `corami setup client [server] [--user <user>]` | client | idempotent setup: checks Tailscale, daemon and SSH, installs Mutagen, the Mutagen daemon service and `corami-git-watch`, saves the configuration |
 | `corami setup client <server> --step <step>` | client | runs a single step: `tailscale`, `daemon`, `ssh`, `mutagen`, `mutagen-daemon`, `config`, `git-watch` |
 | `corami setup git [--provider github\|gitlab\|bitbucket] [--identity-name <name>] [--identity-email <email>]` | server, as the account | SSH key of the server, check and rewriting of HTTPS remotes; with `--identity-email` it also sets the git identity of the account, `Corami` as the name by default |
@@ -29,13 +29,13 @@ Commands of v1. A command that does several things has actions, as in `corami sy
 
 In a terminal the setups ask what the flags do not say, and only that:
 
-- `corami setup` without a role asks for it. Outside Linux the machine can only be a client.
-- `corami setup server` waits for the approval of the Tailscale login link instead of stopping, proposes the Tailscale login of the server as the owner when `--owner` is missing and none is saved, and offers to close public SSH when Tailscale SSH is on and the firewall is not in place yet.
+- `corami setup` without a role asks for it. Linux and macOS can be the server; on Windows the machine can only be a client. On macOS the proposed role is `client`: the setup of the server asks for it.
+- `corami setup server` waits for the approval of the Tailscale login link instead of stopping (on Linux; on macOS the Tailscale app connects itself and the step only verifies), proposes the Tailscale login of the server as the owner when `--owner` is missing and none is saved, and offers to close public SSH when Tailscale SSH is on and the firewall is not in place yet (Linux only).
 - `corami setup client` without a server proposes the one already configured, then the machines of the tailnet where a Corami daemon answers, then asks for the name. The account of the server is the one the daemon announces, `--user` an override.
 - A client that moves to a server with another name stops its sessions first: the steps are in [backup.md](backup.md#moving-the-clients-to-another-server).
 - A failed step shows the reason and offers to run it again.
 
-The server setup runs as root and creates the account that owns the projects, `corami` by default: the projects, the daemon, the git alignment service, the agents and their previews belong to it. Root keeps for the machine: a command that would write under the home of root on such a server (`project add`, `serve`, `setup git`) stops and says to run it as that account.
+On Linux the server setup runs as root and creates the account that owns the projects, `corami` by default: the projects, the daemon, the git alignment service, the agents and their previews belong to it. Root keeps for the machine: a command that would write under the home of root on such a server (`project add`, `serve`, `setup git`) stops and says to run it as that account. On macOS the setup runs as your account, not root: the account is the Mac user and the services are LaunchAgents of that account; `--user` with another account, `--hostname`, `--auth-key` and `--firewall` are a `usage` error.
 
 Without a terminal, or with `--json`, they ask nothing: the options come from the flags, and a missing server or role is a `usage` error.
 
@@ -51,12 +51,12 @@ A role and flags after `--` go to the setup. Without a terminal it installs the 
 
 | Service | Where | What it does | Installed by |
 |---|---|---|---|
-| `corami-daemon` | server, systemd (user service with linger, system service when user services are not available) | API, project registry, previews | `corami setup server`, step `daemon` |
+| `corami-daemon` | server: systemd on Linux (user service with linger, system service when user services are not available), launchd agent `dev.corami.daemon` on macOS | API, project registry, previews | `corami setup server`, step `daemon` |
 | HTTPS on port 7420 | server, `tailscale serve` | publishes the daemon to your tailnet | `corami setup server`, step `serve` |
 | `corami-git-watch` | server and clients: systemd on Linux, launchd agent `dev.corami.git-watch` on macOS, scheduled task on Windows | keeps `.git` aligned with `origin` | both setups, step `git-watch` |
 | Mutagen daemon | clients: user systemd unit `corami-mutagen` on Linux, launchd agent `io.mutagen.mutagen` on macOS, logon registration on Windows | carries the sync sessions, also after a reboot | `corami setup client`, step `mutagen-daemon` |
 
-`corami doctor` reports a service that is not running and the step that installs it again. On the server it also reports the folders of the projects root that no project names, and the ones an import that stopped left behind. It reports how Tailscale SSH treats `root` and the other accounts of the machine, whether the tailnet holds people besides the owner: the remedies are in [security.md](security.md).
+`corami doctor` reports a service that is not running and the step that installs it again. On the server it also reports the folders of the projects root that no project names, and the ones an import that stopped left behind. It reports how Tailscale SSH treats `root` and the other accounts of the machine, whether the tailnet holds people besides the owner: the remedies are in [security.md](security.md). On macOS it also checks Remote Login (`macos.remote_login`) and, on a server, that the Mac does not sleep by itself (`macos.sleep`), and counts `admin` among the groups that lead back to root. The remedies never name `systemctl` on macOS.
 
 ## Projects
 

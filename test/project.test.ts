@@ -636,11 +636,19 @@ describe('the paths of an added project', () => {
   test('refuses a folder inside another project, or around it', () => {
     const others = ['/home/corami/projects/site'];
 
-    expect(serverFolderOverlaps('/home/corami/projects/site/myapp', others)).toBe(true);
-    expect(serverFolderOverlaps('/home/corami/projects/site', others)).toBe(true);
-    expect(serverFolderOverlaps('/home/corami/projects', others)).toBe(true);
-    expect(serverFolderOverlaps('/home/corami/projects/site-2', others)).toBe(false);
-    expect(serverFolderOverlaps('/home/corami/projects/other', others)).toBe(false);
+    expect(serverFolderOverlaps('/home/corami/projects/site/myapp', others, 'linux')).toBe(true);
+    expect(serverFolderOverlaps('/home/corami/projects/site', others, 'linux')).toBe(true);
+    expect(serverFolderOverlaps('/home/corami/projects', others, 'linux')).toBe(true);
+    expect(serverFolderOverlaps('/home/corami/projects/site-2', others, 'linux')).toBe(false);
+    expect(serverFolderOverlaps('/home/corami/projects/other', others, 'linux')).toBe(false);
+  });
+
+  test('on a Mac the case of a folder does not make two folders out of one', () => {
+    const others = ['/Users/me/projects/MyApp'];
+
+    expect(serverFolderOverlaps('/Users/me/projects/myapp', others, 'darwin')).toBe(true);
+    expect(serverFolderOverlaps('/Users/me/projects/myapp/assets', others, 'darwin')).toBe(true);
+    expect(serverFolderOverlaps('/Users/me/projects/myapp', others, 'linux')).toBe(false);
   });
 
   test('the project of the server goes to the projects folder of its home', () => {

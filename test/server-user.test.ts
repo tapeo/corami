@@ -45,6 +45,7 @@ describe('step identities', () => {
     expect(stepIdentity('hosts')).toBe('root');
     expect(stepIdentity('user')).toBe('root');
     expect(stepIdentity('firewall')).toBe('root');
+    expect(stepIdentity('ssh')).toBe('owner');
     expect(stepIdentity('daemon')).toBe('owner');
     expect(stepIdentity('git-watch')).toBe('owner');
     expect(stepIdentity('serve')).toBe('owner');
@@ -86,6 +87,7 @@ describe('privileges of the owner account', () => {
   test('reports the groups that lead back to root', () => {
     expect(privilegedGroups('corami sudo')).toEqual(['sudo']);
     expect(privilegedGroups('corami docker adm')).toEqual(['docker', 'adm']);
+    expect(privilegedGroups('staff admin _appserverusr')).toEqual(['admin']);
     expect(privilegedGroups('corami')).toEqual([]);
     expect(privilegedGroups('')).toEqual([]);
   });

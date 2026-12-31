@@ -323,8 +323,8 @@ async function addProject(body: Record<string, unknown>, context: ApiContext): P
 
   const others = listProjects().map((project) => project.path);
 
-  if (serverFolderOverlaps(target, others)) {
-    const other = others.find((folder) => serverFolderOverlaps(target, [folder]));
+  if (serverFolderOverlaps(target, others, process.platform)) {
+    const other = others.find((folder) => serverFolderOverlaps(target, [folder], process.platform));
 
     throw new CoramiError({
       code: 'usage',

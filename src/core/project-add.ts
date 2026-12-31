@@ -122,14 +122,23 @@ export function serverPathFrom(home: string, path: string): string {
   return path.startsWith('~/') ? posix.join(home, path.slice(2)) : path;
 }
 
-export function serverFolderOverlaps(path: string, others: string[]): boolean {
-  const normalized = posix.normalize(path);
+export function serverFolderOverlaps(
+  path: string,
+  others: string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const normalize = platform === 'darwin' ? lowerCase : posix.normalize;
+  const normalized = normalize(path);
 
   return others.some((other) => {
-    const folder = posix.normalize(other);
+    const folder = normalize(other);
 
     return within(folder, normalized) || within(normalized, folder);
   });
+}
+
+function lowerCase(path: string): string {
+  return posix.normalize(path).toLowerCase();
 }
 
 export function serverPathsOf(projects: Array<{ path: string }>): string[] {

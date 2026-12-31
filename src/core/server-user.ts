@@ -15,6 +15,7 @@ export type ServerStep =
   | 'hosts'
   | 'user'
   | 'firewall'
+  | 'ssh'
   | 'daemon'
   | 'git-watch'
   | 'serve'
@@ -27,11 +28,39 @@ const STEP_IDENTITIES: Record<ServerStep, StepIdentity> = {
   hosts: 'root',
   user: 'root',
   firewall: 'root',
+  ssh: 'owner',
   daemon: 'owner',
   'git-watch': 'owner',
   serve: 'owner',
   summary: 'owner',
 };
+
+const LINUX_SERVER_STEPS: ServerStep[] = [
+  'preflight',
+  'packages',
+  'tailscale',
+  'hosts',
+  'user',
+  'firewall',
+  'daemon',
+  'git-watch',
+  'serve',
+  'summary',
+];
+
+const MACOS_SERVER_STEPS: ServerStep[] = [
+  'preflight',
+  'tailscale',
+  'ssh',
+  'daemon',
+  'git-watch',
+  'serve',
+  'summary',
+];
+
+export function serverSteps(platform: NodeJS.Platform): ServerStep[] {
+  return platform === 'darwin' ? [...MACOS_SERVER_STEPS] : [...LINUX_SERVER_STEPS];
+}
 
 export function stepIdentity(step: ServerStep): StepIdentity {
   return STEP_IDENTITIES[step];
@@ -83,7 +112,7 @@ export function serverUser(sources: ServerUserSources): string | undefined {
   return undefined;
 }
 
-const PRIVILEGED_GROUPS = ['sudo', 'wheel', 'docker', 'lxd', 'adm'];
+const PRIVILEGED_GROUPS = ['sudo', 'wheel', 'docker', 'lxd', 'adm', 'admin'];
 
 export function privilegedGroups(groupNames: string): string[] {
   const groups = groupNames.split(/\s+/).filter((group) => group !== '');

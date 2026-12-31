@@ -18,7 +18,7 @@ pnpm build
 
 ## On a client, over SSH
 
-Some builds only work on a certain machine: an iOS build needs macOS and Xcode. The agent works on the server, so it runs the command on the Mac with `ssh`, inside the synced copy of the project. Corami adds no command for it: it gives the folder of the copy and the flush of the sync, and the rest is plain SSH.
+Some builds only work on a certain machine: an iOS build needs macOS and Xcode. The agent works on the server, so it runs the command on the Mac with `ssh`, inside the synced copy of the project. Corami adds no command for it: it gives the folder of the copy and the flush of the sync, and the rest is plain SSH. When the server is a Mac too, the same steps apply on the server: Remote Login on, a key in its `~/.ssh/authorized_keys`, no Tailscale SSH.
 
 Setup, once:
 

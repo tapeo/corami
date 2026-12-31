@@ -1,13 +1,28 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
 import type { Prompter } from '@/cli/prompt.ts';
-import { type GlobalConfig, paths, readGlobalConfig, writeGlobalConfig } from '@/core/config.ts';
+import { health } from '@/cli/server-client.ts';
+import {
+  type GlobalConfig,
+  homeDirectory,
+  paths,
+  readGlobalConfig,
+  writeGlobalConfig,
+} from '@/core/config.ts';
 import { CoramiError, type ErrorCode } from '@/core/errors.ts';
 import { run, runOrThrow } from '@/core/exec.ts';
 import { isTailnetOnlyFirewall } from '@/core/setup-choices.ts';
 import { otherPeople, PROTECTIONS_OFF, protectionsOff, sshPolicyText } from '@/core/ssh-policy.ts';
-import { gitWatchSpec, installService } from '@/integrations/service.ts';
+import { remoteLogin } from '@/integrations/macos.ts';
+import {
+  daemonSpec,
+  gitWatchSpec,
+  installService,
+  serviceHealth,
+  servicePlatform,
+} from '@/integrations/service.ts';
 import {
   enableLinger,
   homeDirectoryForUser,
@@ -19,6 +34,8 @@ import {
   sshState,
   type TailscaleStatus,
   tailnetLogins,
+  tailscale,
+  isInstalled as tailscaleInstalled,
   status as tailscaleStatusRaw,
 } from '@/integrations/tailscale.ts';
 
@@ -74,8 +91,7 @@ export function failSteps(steps: StepResult[], command: string): void {
 }
 
 async function hasTailscale(): Promise<boolean> {
-  const result = await run('which', ['tailscale']);
-  return result.ok;
+  return tailscaleInstalled();
 }
 
 export function extractLoginUrl(output: string): string | undefined {
@@ -85,7 +101,7 @@ export function extractLoginUrl(output: string): string | undefined {
 
 async function waitForTailscaled(): Promise<boolean> {
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const result = await run('tailscale', ['status']);
+    const result = await tailscale(['status']);
 
     if (result.ok) {
       return true;
@@ -107,18 +123,84 @@ async function fileHasLine(path: string, line: string): Promise<boolean> {
 }
 
 export async function stepPreflight(context: StepContext): Promise<StepResult> {
-  if (!context.dryRun && process.platform !== 'linux') {
+  const platform = process.platform;
+
+  if (platform !== 'linux' && platform !== 'darwin') {
+    if (context.dryRun) {
+      return {
+        step: 'preflight',
+        status: 'done',
+        summary: `${platform} ${process.arch}, root: ${context.root ? 'yes' : 'no'}`,
+      };
+    }
+
     return {
       step: 'preflight',
       status: 'failed',
-      summary: `The server role runs on Linux, this is ${process.platform}`,
+      summary: `The server role runs on Linux and macOS, this is ${platform}`,
+    };
+  }
+
+  if (platform === 'darwin') {
+    return macPreflight(context);
+  }
+
+  return {
+    step: 'preflight',
+    status: 'done',
+    summary: `${platform} ${process.arch}, root: ${context.root ? 'yes' : 'no'}`,
+  };
+}
+
+async function macPreflight(context: StepContext): Promise<StepResult> {
+  if (context.root) {
+    return {
+      step: 'preflight',
+      status: 'failed',
+      summary: 'The server setup runs as your account, not root',
+      detail: 'Run corami setup server without sudo, as the account that will run the agents',
+    };
+  }
+
+  const uid = process.getuid?.() ?? 0;
+  const session = await run('launchctl', ['print', `gui/${uid}`]);
+
+  if (!session.ok) {
+    return {
+      step: 'preflight',
+      status: 'failed',
+      summary: `No graphical session of ${userInfo().username}`,
+      detail: 'Log in to the Mac at the keyboard, then run the setup again',
+    };
+  }
+
+  const tools = await run('xcode-select', ['-p']);
+
+  if (!tools.ok) {
+    return {
+      step: 'preflight',
+      status: 'failed',
+      summary: 'The command line developer tools are missing',
+      detail: 'Install them with xcode-select --install',
+    };
+  }
+
+  const config = await readGlobalConfig().catch(() => undefined);
+
+  if (config?.role === 'client') {
+    return {
+      step: 'preflight',
+      status: 'failed',
+      summary: `This Mac is a client of ${config.server_host ?? 'another server'}`,
+      detail:
+        'A Mac is either the server or a client: use another Mac, or remove ~/.corami/config.json to drop the client connection',
     };
   }
 
   return {
     step: 'preflight',
     status: 'done',
-    summary: `${process.platform} ${process.arch}, root: ${context.root ? 'yes' : 'no'}`,
+    summary: `macOS ${process.arch}, account: ${userInfo().username}, graphical session: yes`,
   };
 }
 
@@ -158,6 +240,10 @@ export async function stepPackages(context: StepContext): Promise<StepResult> {
 }
 
 export async function stepTailscale(context: StepContext): Promise<StepResult> {
+  if (process.platform === 'darwin') {
+    return macTailscaleStep(context);
+  }
+
   const current = await tailscaleStatus();
 
   if (current.installed && current.online) {
@@ -266,6 +352,98 @@ export async function stepTailscale(context: StepContext): Promise<StepResult> {
   };
 }
 
+async function macTailscaleStep(context: StepContext): Promise<StepResult> {
+  const current = await tailscaleStatus();
+
+  if (current.installed && current.online) {
+    return {
+      step: 'tailscale',
+      status: 'done',
+      summary: 'Tailscale already connected',
+      detail: current.dnsName,
+    };
+  }
+
+  if (context.dryRun) {
+    return { step: 'tailscale', status: 'skipped', summary: 'Would check Tailscale' };
+  }
+
+  if (!current.installed) {
+    return {
+      step: 'tailscale',
+      status: 'failed',
+      summary: 'Tailscale is not installed',
+      detail: 'Install the Tailscale app, sign in and connect it, then run the setup again',
+    };
+  }
+
+  return {
+    step: 'tailscale',
+    status: 'failed',
+    summary: 'Tailscale is not connected',
+    detail: 'Open the Tailscale app, sign in and turn the connection on, then run the setup again',
+  };
+}
+
+export async function stepSsh(context: StepContext): Promise<StepResult> {
+  if (context.dryRun) {
+    return { step: 'ssh', status: 'skipped', summary: 'Would check Remote Login and the keys' };
+  }
+
+  if (!(await remoteLogin())) {
+    return {
+      step: 'ssh',
+      status: 'failed',
+      summary: 'Remote Login is off on this Mac',
+      detail:
+        'Turn it on in System Settings > General > Sharing > Remote Login, then run the setup again',
+    };
+  }
+
+  const keys = await ensureAuthorizedKeys();
+
+  if (keys === undefined) {
+    return {
+      step: 'ssh',
+      status: 'failed',
+      summary: `Cannot write ${join(homeDirectory(), '.ssh', 'authorized_keys')}`,
+    };
+  }
+
+  const target = `${context.serverUser}@${context.fqdn ?? '<fqdn>'}`;
+
+  return {
+    step: 'ssh',
+    status: 'done',
+    summary: 'Remote Login is on',
+    detail:
+      keys === 0
+        ? `No key yet: from each client, add its key with ssh-copy-id ${target}`
+        : `${keys} keys in ~/.ssh/authorized_keys`,
+  };
+}
+
+async function ensureAuthorizedKeys(): Promise<number | undefined> {
+  const dir = join(homeDirectory(), '.ssh');
+  const file = join(dir, 'authorized_keys');
+
+  try {
+    if (!existsSync(file)) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+      await Bun.write(file, '');
+      chmodSync(file, 0o600);
+    }
+
+    const content = await Bun.file(file).text();
+
+    return content.split('\n').filter((line) => line.trim() !== '' && !line.trim().startsWith('#'))
+      .length;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function stepHostsEntry(context: StepContext): Promise<StepResult> {
   if (context.fqdn === undefined) {
     return { step: 'hosts', status: 'skipped', summary: 'No FQDN known yet' };
@@ -351,10 +529,25 @@ export async function stepDaemon(context: StepContext): Promise<StepResult> {
     };
   }
 
+  const binary = coramiBinary();
+
+  if (servicePlatform() === 'macos') {
+    await writeConfig(context);
+    const result = await installService(daemonSpec(binary));
+
+    return {
+      step: 'daemon',
+      status: result.installed ? 'done' : 'failed',
+      summary: result.installed
+        ? 'Daemon installed as a launchd agent (corami-daemon)'
+        : 'The daemon service could not be installed',
+      detail: result.installed ? result.path : result.detail,
+    };
+  }
+
   const user = context.serverUser;
   const lingerWorks = await enableLinger(user);
   const scope = lingerWorks ? 'user' : 'system';
-  const binary = coramiBinary();
   const home = await homeDirectoryForUser(user);
 
   if (scope === 'system' && home === undefined) {
@@ -366,6 +559,7 @@ export async function stepDaemon(context: StepContext): Promise<StepResult> {
     };
   }
 
+  await writeConfig(context);
   const result = await installUnit({
     scope,
     ...(scope === 'user' && home !== undefined ? { home } : {}),
@@ -377,8 +571,6 @@ export async function stepDaemon(context: StepContext): Promise<StepResult> {
       ...(scope === 'system' ? { user } : {}),
     },
   });
-
-  await writeConfig(context);
 
   return {
     step: 'daemon',
@@ -395,6 +587,19 @@ export async function stepGitWatch(context: StepContext): Promise<StepResult> {
       step: 'git-watch',
       status: 'skipped',
       summary: 'Would install the git alignment service',
+    };
+  }
+
+  if (servicePlatform() === 'macos') {
+    const result = await installService(gitWatchSpec(coramiBinary()));
+
+    return {
+      step: 'git-watch',
+      status: result.installed ? 'done' : 'failed',
+      summary: result.installed
+        ? 'Git alignment service installed as a launchd agent (corami-git-watch)'
+        : 'The git alignment service could not be installed',
+      detail: result.installed ? result.path : result.detail,
     };
   }
 
@@ -460,12 +665,7 @@ export async function stepServe(context: StepContext): Promise<StepResult> {
 }
 
 export async function stepSummary(context: StepContext): Promise<StepResult> {
-  const active =
-    context.daemonScope === undefined
-      ? (await isUnitActive('corami-daemon', 'user')) ||
-        (await isUnitActive('corami-daemon', 'system'))
-      : await isUnitActive('corami-daemon', context.daemonScope);
-  const fqdn = context.fqdn ?? 'localhost';
+  const readiness = await daemonReadiness(context);
   const details: string[] = [];
 
   if (context.ownerLogin === undefined) {
@@ -495,10 +695,65 @@ export async function stepSummary(context: StepContext): Promise<StepResult> {
 
   return {
     step: 'summary',
-    status: active ? 'done' : 'failed',
-    summary: active ? `Ready at https://${fqdn}:7420` : 'Daemon is not running',
+    status: readiness.ok ? 'done' : 'failed',
+    summary: readiness.summary,
     detail: details.length === 0 ? undefined : details.join('. '),
   };
+}
+
+async function daemonReadiness(context: StepContext): Promise<{ ok: boolean; summary: string }> {
+  const fqdn = context.fqdn ?? 'localhost';
+
+  if (servicePlatform() === 'macos') {
+    const service = await serviceHealth(daemonSpec(coramiBinary())).catch(() => undefined);
+
+    if (service?.status !== 'running') {
+      return {
+        ok: false,
+        summary: `Daemon is not running (${service?.detail ?? 'absent'})`,
+      };
+    }
+
+    const answered = await daemonAnswers(HEALTH_WAIT_MS);
+
+    return answered
+      ? { ok: true, summary: `Ready at https://${fqdn}:7420` }
+      : { ok: false, summary: 'Daemon is running but does not answer on http://127.0.0.1:7420' };
+  }
+
+  const active =
+    context.daemonScope === undefined
+      ? (await isUnitActive('corami-daemon', 'user')) ||
+        (await isUnitActive('corami-daemon', 'system'))
+      : await isUnitActive('corami-daemon', context.daemonScope);
+
+  return {
+    ok: active,
+    summary: active ? `Ready at https://${fqdn}:7420` : 'Daemon is not running',
+  };
+}
+
+const HEALTH_WAIT_MS = 15_000;
+
+async function daemonAnswers(timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+
+  for (;;) {
+    if (
+      await health().then(
+        () => true,
+        () => false,
+      )
+    ) {
+      return true;
+    }
+
+    if (Date.now() >= deadline) {
+      return false;
+    }
+
+    await Bun.sleep(200);
+  }
 }
 
 async function writeConfig(context: StepContext): Promise<void> {

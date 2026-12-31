@@ -14,6 +14,7 @@ export interface ServiceSpec {
   systemdScope?: 'user' | 'system' | undefined;
   systemdUser?: string | undefined;
   systemdHome?: string | undefined;
+  processType?: 'Background' | 'Standard' | undefined;
   logFile?: string | undefined;
 }
 
@@ -124,8 +125,9 @@ export function renderLaunchAgent(spec: ServiceSpec): string {
     '  <true/>',
     '  <key>KeepAlive</key>',
     spec.restart === false ? '  <false/>' : '  <true/>',
-    '  <key>ProcessType</key>',
-    '  <string>Background</string>',
+    ...(spec.processType === undefined
+      ? []
+      : ['  <key>ProcessType</key>', `  <string>${spec.processType}</string>`]),
     ...(spec.logFile === undefined
       ? []
       : [
@@ -453,6 +455,18 @@ async function installScheduledTask(spec: ServiceSpec): Promise<ServiceResult> {
   return { installed: true, path, detail: 'scheduled task at logon' };
 }
 
+export function daemonSpec(binary: string): ServiceSpec {
+  return {
+    name: 'corami-daemon',
+    description: 'Corami daemon',
+    binary,
+    args: ['daemon'],
+    restart: true,
+    processType: 'Standard',
+    logFile: join(homedir(), '.corami', 'logs', 'daemon.log'),
+  };
+}
+
 export function gitWatchSpec(
   binary: string,
   scope?: 'user' | 'system',
@@ -464,6 +478,7 @@ export function gitWatchSpec(
     binary,
     args: ['git', 'watch'],
     restart: true,
+    processType: 'Background',
     logFile: join(home ?? homedir(), '.corami', 'logs', 'git-watch.log'),
     ...(scope === undefined ? {} : { systemdScope: scope }),
   };

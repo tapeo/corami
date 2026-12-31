@@ -221,6 +221,7 @@ async function healthData(options: DaemonOptions, startedAt: number) {
   return {
     name: 'corami',
     version: VERSION,
+    platform: process.platform,
     hostname: options.hostname,
     port: options.port,
     user: options.user,

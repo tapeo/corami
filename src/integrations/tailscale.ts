@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
-import { run } from '@/core/exec.ts';
+import { type ExecResult, type RunOptions, run } from '@/core/exec.ts';
 import { loginAccounts, privilegedGroups } from '@/core/server-user.ts';
 import type { TailnetPeer } from '@/core/setup-choices.ts';
 import {
@@ -22,8 +23,65 @@ export interface TailscaleStatus {
   loginName?: string | undefined;
 }
 
+const MACOS_CLI_PATHS = [
+  '/usr/local/bin/tailscale',
+  '/opt/homebrew/bin/tailscale',
+  '/Applications/Tailscale.app/Contents/MacOS/tailscale',
+];
+
+export function tailscaleCliCandidates(platform: NodeJS.Platform): string[] {
+  return platform === 'darwin' ? [...MACOS_CLI_PATHS] : [];
+}
+
+export function pickTailscaleCli(input: {
+  platform: NodeJS.Platform;
+  onPath?: string | undefined;
+  exists: (path: string) => boolean;
+}): string | undefined {
+  if (input.onPath !== undefined && input.onPath !== '') {
+    return input.onPath;
+  }
+
+  for (const candidate of tailscaleCliCandidates(input.platform)) {
+    if (input.exists(candidate)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
+}
+
+export function tailscaleEnv(platform: NodeJS.Platform): Record<string, string> {
+  return platform === 'darwin' ? { TAILSCALE_BE_CLI: '1' } : {};
+}
+
+interface ResolvedCli {
+  command: string;
+  env: Record<string, string>;
+}
+
+let resolvedCli: Promise<ResolvedCli> | undefined;
+
+async function resolveCli(): Promise<ResolvedCli> {
+  const onPath = await run('which', ['tailscale']);
+  const command =
+    pickTailscaleCli({
+      platform: process.platform,
+      onPath: onPath.ok ? onPath.stdout.trim() : undefined,
+      exists: existsSync,
+    }) ?? 'tailscale';
+
+  return { command, env: tailscaleEnv(process.platform) };
+}
+
+export async function tailscale(args: string[], options: RunOptions = {}): Promise<ExecResult> {
+  resolvedCli ??= resolveCli();
+  const { command, env } = await resolvedCli;
+  return run(command, args, { ...options, env: { ...options.env, ...env } });
+}
+
 export async function isInstalled(): Promise<boolean> {
-  const result = await run('tailscale', ['version']);
+  const result = await tailscale(['version']);
   return result.ok;
 }
 
@@ -32,7 +90,7 @@ export async function status(): Promise<TailscaleStatus> {
     return { installed: false, running: false, online: false, ips: [] };
   }
 
-  const result = await run('tailscale', ['status', '--json']);
+  const result = await tailscale(['status', '--json']);
 
   if (!result.ok) {
     return { installed: true, running: false, online: false, ips: [] };
@@ -62,7 +120,7 @@ export async function status(): Promise<TailscaleStatus> {
 }
 
 export async function peers(): Promise<TailnetPeer[]> {
-  const result = await run('tailscale', ['status', '--json']);
+  const result = await tailscale(['status', '--json']);
 
   return result.ok ? readPeers(parseJson(result.stdout)) : [];
 }
@@ -100,7 +158,7 @@ export function readSelfLogin(status: Record<string, unknown> | undefined): stri
 }
 
 export async function sshEnabled(): Promise<boolean | undefined> {
-  const result = await run('tailscale', ['debug', 'prefs']);
+  const result = await tailscale(['debug', 'prefs']);
 
   if (!result.ok) {
     return undefined;
@@ -121,7 +179,7 @@ export async function sshState(user: string): Promise<SshState | undefined> {
     return undefined;
   }
 
-  const result = await run('tailscale', ['debug', 'netmap']);
+  const result = await tailscale(['debug', 'netmap']);
 
   if (!result.ok) {
     return undefined;
@@ -158,7 +216,7 @@ async function serverAccounts(): Promise<SshAccount[]> {
 }
 
 export async function tailnetLogins(): Promise<string[]> {
-  const result = await run('tailscale', ['status', '--json']);
+  const result = await tailscale(['status', '--json']);
 
   return result.ok ? readLogins(parseJson(result.stdout)) : [];
 }
@@ -186,11 +244,11 @@ export async function up(options: { hostname?: string; ssh?: boolean } = {}): Pr
     args.push('--hostname', options.hostname);
   }
 
-  await run('tailscale', args);
+  await tailscale(args);
 }
 
 export async function setOperator(user: string): Promise<{ ok: boolean; detail: string }> {
-  const result = await run('tailscale', ['set', `--operator=${user}`]);
+  const result = await tailscale(['set', `--operator=${user}`]);
   const output = `${result.stderr}${result.stdout}`.trim();
 
   return {
@@ -203,7 +261,7 @@ export async function serveHttps(
   port: number,
   target = `http://127.0.0.1:${port}`,
 ): Promise<{ ok: boolean; detail: string }> {
-  const result = await run('tailscale', ['serve', '--bg', `--https=${port}`, target]);
+  const result = await tailscale(['serve', '--bg', `--https=${port}`, target]);
   const output = `${result.stderr}${result.stdout}`.trim();
 
   return {
@@ -217,7 +275,7 @@ export async function serveHttps(
 }
 
 export async function serveOff(port: number): Promise<{ ok: boolean; detail: string }> {
-  const result = await run('tailscale', ['serve', `--https=${port}`, 'off']);
+  const result = await tailscale(['serve', `--https=${port}`, 'off']);
 
   return {
     ok: result.ok,
@@ -226,7 +284,7 @@ export async function serveOff(port: number): Promise<{ ok: boolean; detail: str
 }
 
 export async function serveStatus(): Promise<Record<string, unknown> | undefined> {
-  const result = await run('tailscale', ['serve', 'status', '--json']);
+  const result = await tailscale(['serve', 'status', '--json']);
 
   if (!result.ok) {
     return undefined;

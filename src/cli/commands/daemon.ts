@@ -41,6 +41,6 @@ export const daemonCommand: CommandSpec = {
   summary: 'Runs the server service',
   usage: 'corami daemon',
   hidden: true,
-  examples: ['corami daemon', 'systemctl --user start corami-daemon'],
+  examples: ['corami daemon'],
   run,
 };

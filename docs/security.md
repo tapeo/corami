@@ -4,7 +4,18 @@ The tailnet is the boundary. Everything Corami publishes, the daemon, the previe
 
 The list below is in order of weight. Each item says what to do, why, and the line of `corami doctor` that follows it.
 
+## A Mac as the server
+
+A Mac server has no root account of the projects: the daemon, your agent and the git alignment service run as your own macOS account. **The agent therefore reaches your files, often the privileges of administrator (the `admin` group) and, once unlocked, your keychain.** `corami doctor` reports it in `server.privileges`.
+
+- Use a Mac dedicated to the server, with a standard account (not an administrator), when you can: the separation of a Linux server, where the agent has its own unprivileged account, does not exist on macOS.
+- Keep the projects in `~/projects`, the folder name of the projects of the server: Documents, Desktop and Downloads are protected by the privacy permissions of macOS, and a process that is not granted access there fails to read and write the synced files.
+- Clients reach the Mac with Remote Login and a key in `~/.ssh/authorized_keys` of that account: there is no Tailscale SSH on a Mac server. The key opens the account of the Mac, with the same weight as the key of a build client below; `restrict` and `from=` narrow it the same way ([Commands on a client](#commands-on-a-client)). Remove the lines you no longer need.
+- Keep `macos.remote_login` ok and the agent's reach acknowledged; the energy settings are yours (`macos.sleep` warns when the Mac can sleep).
+
 ## The SSH rules of the tailnet
+
+This section is for a Linux server, where the clients enter with Tailscale SSH. On a Mac server the clients use Remote Login with a key ([A Mac as the server](#a-mac-as-the-server)).
 
 Corami runs ssh in batch mode: `corami project add`, the sync and `corami setup client --step ssh` cannot stop to open a browser. With the default `check` action of a tailnet they stop at every expiry, 12 hours by default. The rule for the account of the projects has to say `accept`.
 
@@ -39,7 +50,9 @@ Checks: `tailscale.ssh_policy` for the account of the projects, `tailscale.ssh_r
 
 A server from a provider usually comes with an account such as `ubuntu` or `debian`, in the `sudo` group. With the rule above it does not enter over Tailscale SSH, and its password never reaches the sync. If nothing uses it, remove it or disable its login. If it stays, it is one more way to root on the machine, and the agent does not need it.
 
-Checks: `tailscale.ssh_accounts` names every account the policy lets in without a check, with the groups that make it root. `server.privileges` says whether the account of the projects itself can become root: keep it that way, so a wrong dependency or a wrong agent stays inside the home of that account.
+On a Mac the account of the projects is your macOS account, and `admin` counts among the privileged groups in `id -nG`.
+
+Checks: `tailscale.ssh_accounts` names every account the policy lets in without a check, with the groups that make it root. `server.privileges` says whether the account of the projects itself can become root: on Linux keep it unprivileged, so a wrong dependency or a wrong agent stays inside the home of that account; on macOS a Mac as the server above says why that separation is missing and what to do.
 
 ## People in your tailnet
 

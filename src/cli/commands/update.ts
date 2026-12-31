@@ -17,6 +17,7 @@ import {
 } from '@/core/release.ts';
 import { ownerBinary, ownerOfServer } from '@/core/server-user.ts';
 import {
+  daemonSpec,
   gitWatchSpec,
   refreshService,
   type ServiceRefresh,
@@ -315,6 +316,11 @@ async function restartDaemon(): Promise<boolean> {
 
   if (config?.role !== 'server') {
     return false;
+  }
+
+  if (servicePlatform() === 'macos') {
+    const refreshed = await refreshService(daemonSpec(resolveBinary()));
+    return refreshed.ok;
   }
 
   const owner = ownerOfServer(config);

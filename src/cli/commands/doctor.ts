@@ -29,6 +29,7 @@ import {
   sshPolicyText,
   sshRootText,
 } from '@/core/ssh-policy.ts';
+import { remoteLogin, systemSleepMinutes } from '@/integrations/macos.ts';
 import {
   daemonServiceActive,
   MutagenEngine,
@@ -84,9 +85,68 @@ async function collectChecks(): Promise<CheckResult[]> {
     checkDaemon(),
     checkSsh(),
     checkPeople(),
+    checkRemoteLogin(),
+    checkSystemSleep(),
   ]);
 
   return groups.flat();
+}
+
+async function checkRemoteLogin(): Promise<CheckResult[]> {
+  if (process.platform !== 'darwin') {
+    return [];
+  }
+
+  if (await remoteLogin()) {
+    return [{ id: 'macos.remote_login', status: 'ok', summary: 'Remote Login is on' }];
+  }
+
+  return [
+    {
+      id: 'macos.remote_login',
+      status: 'fail',
+      summary: 'Remote Login is off',
+      fix: 'Turn it on in System Settings > General > Sharing > Remote Login, or with sudo systemsetup -setremotelogin on',
+    },
+  ];
+}
+
+async function checkSystemSleep(): Promise<CheckResult[]> {
+  if (process.platform !== 'darwin') {
+    return [];
+  }
+
+  const config = await readGlobalConfig().catch(() => undefined);
+
+  if (config?.role !== 'server') {
+    return [];
+  }
+
+  const minutes = await systemSleepMinutes();
+
+  if (minutes === undefined) {
+    return [];
+  }
+
+  if (minutes === 0) {
+    return [
+      {
+        id: 'macos.sleep',
+        status: 'ok',
+        summary: 'This Mac does not sleep automatically',
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'macos.sleep',
+      status: 'warn',
+      summary: `This Mac can sleep after ${minutes} minutes`,
+      detail: 'A server that sleeps leaves the agent and the sync waiting',
+      fix: 'sudo pmset -a sleep 0',
+    },
+  ];
 }
 
 async function checkDaemon(): Promise<CheckResult[]> {
@@ -536,7 +596,7 @@ async function accountGitHealth(user: string, name: string): Promise<ServiceHeal
 
 async function checkGitService(): Promise<CheckResult[]> {
   const spec = gitWatchSpec(process.execPath);
-  const account = await serverAccount();
+  const account = process.platform === 'linux' ? await serverAccount() : undefined;
   const health =
     account === undefined
       ? await serviceHealth(spec).catch(() => undefined)

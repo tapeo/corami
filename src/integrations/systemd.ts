@@ -48,12 +48,19 @@ export async function userId(user: string): Promise<number | undefined> {
 export async function homeDirectoryForUser(user: string): Promise<string | undefined> {
   const result = await run('getent', ['passwd', user]);
 
-  if (!result.ok) {
-    return undefined;
+  if (result.ok) {
+    const home = result.stdout.trim().split(':')[5] ?? '';
+    return home === '' ? undefined : home;
   }
 
-  const home = result.stdout.trim().split(':')[5] ?? '';
-  return home === '' ? undefined : home;
+  if (process.platform === 'darwin') {
+    const dscl = await run('dscl', ['.', '-read', `/Users/${user}`, 'NFSHomeDirectory']);
+    const match = /NFSHomeDirectory:\s*(.+)$/m.exec(dscl.stdout);
+    const home = match?.[1]?.trim() ?? '';
+    return home === '' ? undefined : home;
+  }
+
+  return undefined;
 }
 
 export function renderUnit(spec: UnitSpec, scope: UnitScope): string {

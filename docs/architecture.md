@@ -61,11 +61,11 @@ Implementation details of v1. The invariants of the code, the reasons a name can
 ## Overview
 
 ```
-                 ┌──────────────── Linux server (always on) ────────────────────┐
+                 ┌─────────────── server (always on) ─────────────────────────┐
                  │ corami daemon · projects (source of truth) · previews        │
                  │ your agent, installed by you                                 │
                  └──────▲──────────────────▲────────────────────▲──────────────┘
-                        │ Tailscale        │ Tailscale SSH       │
+                        │ Tailscale        │ SSH on the tailnet  │
                         │ (HTTPS)          │ (Mutagen)           │
    iPhone/iPad ─────────┘      macOS ──────┘       Linux/Windows┘
    browser: harness,            synced copy,         synced copy,
@@ -87,6 +87,8 @@ Checks with a remedy for each item. One command: there are no areas.
 | Check | What |
 |---|---|
 | `tailscale.installed`, `tailscale.connected` | Tailscale installed and online on both sides |
+| `macos.remote_login` | on macOS, Remote Login is on (System Settings > General > Sharing) |
+| `macos.sleep` | on a macOS server, the Mac does not sleep by itself (`pmset -g`) |
 | `tailscale.ssh_policy` | how Tailscale SSH treats the account of the projects |
 | `serve.rules` | the endpoints published with `tailscale serve` |
 | `net.exposed_ports` | ports listening outside `127.0.0.1` or on `0.0.0.0` (Docker iptables included) |
@@ -100,7 +102,7 @@ Checks with a remedy for each item. One command: there are no areas.
 
 | Role | Machine | What it runs |
 |---|---|---|
-| `server` | Linux VPS (Ubuntu 22.04+, Debian 12+) | daemon, projects, previews. Dev servers, builds, the harness and the backup are the user's or the agent's |
+| `server` | Linux VPS (Ubuntu 22.04+, Debian 12+) or a Mac | daemon, projects, previews. Dev servers, builds, the harness and the backup are the user's or the agent's. On a Mac the setup runs as the account of the Mac, not root, and the services are LaunchAgents of that account |
 | `client` | macOS, Linux, Windows | CLI, Mutagen sync, local builds and runs with the tools of the machine (e.g. Xcode and simulators on macOS) |
 | browser only | phone, tablet | nothing: it is not a Corami client. It opens the web interfaces of the server over Tailscale |
 
@@ -236,7 +238,7 @@ Every remote access goes over HTTPS. A preview in HTTP on a name that is not `lo
 - Optional firewall (ufw): inbound blocked on every interface except `tailscale0`. The setup applies it only after verifying that Tailscale SSH works, and only with explicit confirmation.
 - Docker writes its own iptables rules and bypasses `ufw`: a port published by a container without `127.0.0.1:` in front is reachable from the public IP even with the firewall on. `corami doctor` reports it, and [previews.md](previews.md) explains how to avoid it.
 - The setup adds the line `<tailscale-ip> <magicdns-fqdn>` to `/etc/hosts`. That way the server reaches its own HTTPS URL even without local MagicDNS.
-- The default SSH policy of a tailnet is `check`: every 12 hours Tailscale asks the user to authenticate in a browser before an ssh connection goes through. Corami runs ssh in batch mode, so the import, the sync and `setup client --step ssh` stop at each expiry. The server reads the policy from `tailscale debug netmap` and the daemon reports it in `/health` (`tailscale.ssh_policy`, `tailscale.ssh_root`, `tailscale.ssh_accounts`); `corami doctor` and the setup warn when the account of the projects is on `check`. The remedy is in [security.md](security.md#the-ssh-rules-of-the-tailnet).
+- The default SSH policy of a tailnet is `check`: every 12 hours Tailscale asks the user to authenticate in a browser before an ssh connection goes through. Corami runs ssh in batch mode, so the import, the sync and `setup client --step ssh` stop at each expiry. The server reads the policy from `tailscale debug netmap` and the daemon reports it in `/health` (`tailscale.ssh_policy`, `tailscale.ssh_root`, `tailscale.ssh_accounts`); `corami doctor` and the setup warn when the account of the projects is on `check`. The remedy is in [security.md](security.md#the-ssh-rules-of-the-tailnet). With the Tailscale app on macOS there is no Tailscale SSH: the answers are null and the clients use Remote Login with a key.
 
 ## Projects
 
@@ -433,7 +435,7 @@ The HEAD move cannot jump over a just-made commit: `git update-ref -m <message> 
 
 Who does what:
 
-- **The same cycle runs on both sides:** `corami git watch`, as a service installed by `corami setup client` on the client and by `corami setup server` on the server. On every side it runs two loops. The **peer loop** reads the fingerprint of the local refs and of the files of `.git/corami/` every **two seconds** and never runs a network command: it moves a side to a commit of another machine, or to `origin` when that commit is already here. A `git` process starts only when the fingerprint changed, while a move waits for the files (up to a minute after the last change), and on the full check of a project, which runs every **ten minutes**, one project per tick: it is what sees the index, staged work and an operation in progress, which the fingerprint does not. The **origin loop** runs in the background, **four projects at a time**, and runs `git fetch origin` with the follow that comes with it. On the server only, and on a schedule: every **minute** for a project that has been active in the last 30 minutes (a commit, a branch switch, a change in the number of changed files, a branch ahead of or behind `origin`), every **15 minutes** for an idle one, at once when a bundle or the tip of `origin` asks for it. A client never fetches by itself: it fetches one project when a bundle of another machine needs a commit this side does not have, when a head names a commit that is here nowhere, or when the server has published a tip of `origin` this side does not have. The peer loop skips a project while its fetch runs, so the two loops never move the same refs at the same moment. The client works on the local copies (`session.beta`), the server on the projects of `listProjects()`. Every state change of a project produces a **JSON line** (`project`, `status`, `reason`, `from`, `to`, `upstream_commit`, `fetched`), plus a line when a commit of another machine is taken and when the branch changes: on the server it goes to the journal, on the Mac to `~/.corami/logs/git-watch.log`, and with `--json` the line goes to stderr, so stdout stays the only envelope of the command.
+- **The same cycle runs on both sides:** `corami git watch`, as a service installed by `corami setup client` on the client and by `corami setup server` on the server. On every side it runs two loops. The **peer loop** reads the fingerprint of the local refs and of the files of `.git/corami/` every **two seconds** and never runs a network command: it moves a side to a commit of another machine, or to `origin` when that commit is already here. A `git` process starts only when the fingerprint changed, while a move waits for the files (up to a minute after the last change), and on the full check of a project, which runs every **ten minutes**, one project per tick: it is what sees the index, staged work and an operation in progress, which the fingerprint does not. The **origin loop** runs in the background, **four projects at a time**, and runs `git fetch origin` with the follow that comes with it. On the server only, and on a schedule: every **minute** for a project that has been active in the last 30 minutes (a commit, a branch switch, a change in the number of changed files, a branch ahead of or behind `origin`), every **15 minutes** for an idle one, at once when a bundle or the tip of `origin` asks for it. A client never fetches by itself: it fetches one project when a bundle of another machine needs a commit this side does not have, when a head names a commit that is here nowhere, or when the server has published a tip of `origin` this side does not have. The peer loop skips a project while its fetch runs, so the two loops never move the same refs at the same moment. The client works on the local copies (`session.beta`), the server on the projects of `listProjects()`. Every state change of a project produces a **JSON line** (`project`, `status`, `reason`, `from`, `to`, `upstream_commit`, `fetched`), plus a line when a commit of another machine is taken and when the branch changes: on a Linux server it goes to the journal, on macOS to `~/.corami/logs/git-watch.log`, and with `--json` the line goes to stderr, so stdout stays the only envelope of the command.
 - **The daemon never moves anything.** It answers with the state of the server (`GET /v1/projects/<p>/git/state`, which includes the relation with `origin` read without a fetch) and that is it.
 - **Passing outcomes retry by themselves.** When `origin` does not answer, when the network is not ready, when the files are not here yet, the next cycle retries. A failed fetch does not block: the decision uses the refs of the last successful fetch.
 
@@ -517,7 +519,7 @@ All routes are under `/v1`, authenticated with the Tailscale identity headers an
 
 | Method | Route | Use |
 |---|---|---|
-| GET | `/health` | name, version, capabilities, uptime, Tailscale state, SSH policy for the account of the projects (`accept`, `check`, `denied`, or null) |
+| GET | `/health` | name, version, platform, capabilities, uptime, Tailscale state, SSH policy for the account of the projects (`accept`, `check`, `denied`, or null) |
 | GET | `/projects` | list, with the previews of each project |
 | POST | `/projects` | add: `{ "name": ..., "url": ... }` clones into the folder of `"path"` or `~/projects/<name>`, `{ "name": ..., "path": ... }` registers a folder that is there; `"owned": true` says Corami made the folder; `"staging"` is the folder of an import next to `"path"`, which the daemon moves into place while it registers the project |
 | GET | `/projects/:project` | detail: path, repo url, previews |
@@ -545,7 +547,7 @@ previews(project, name, public_port, target_port, created_at)
 - Envelope:
 
 ```json
-{ "ok": false, "error": { "code": "server_unreachable", "message": "Cannot reach the Corami daemon at https://corami.tail1a2b3c.ts.net:7420/v1/projects", "fix": "On the server: systemctl status corami-daemon" } }
+{ "ok": false, "error": { "code": "server_unreachable", "message": "Cannot reach the Corami daemon at https://corami.tail1a2b3c.ts.net:7420/v1/projects", "fix": "On the server: corami doctor. From a client: check Tailscale" } }
 ```
 
 | Exit code | Meaning |
@@ -572,7 +574,7 @@ Corami does not install, configure or start the harness, and it has no code dedi
 
 ### Recipe
 
-The recipe for opencode, ready to copy, is in the [quick start](quickstart.md#4-your-agent-always-on): a user systemd service that runs `opencode serve --hostname 127.0.0.1 --port 4096` with `OPENCODE_SERVER_PASSWORD` set, a `tailscale serve` rule, `opencode attach https://<fqdn>:4096` from a client ([docs](https://opencode.ai/docs/cli/#attach)). OpenChamber takes the same steps with its port, and `~/.local/share/opencode` goes in the backup when the session history matters (see [backup.md](backup.md)).
+The recipe for opencode, ready to copy, is in the [quick start](quickstart.md#4-your-agent-always-on): a user systemd service that runs `opencode serve --hostname 127.0.0.1 --port 4096` with `OPENCODE_SERVER_PASSWORD` set, a `tailscale serve` rule, `opencode attach https://<fqdn>:4096` from a client ([docs](https://opencode.ai/docs/cli/#attach)). On a macOS server there is no systemd: the same command runs as a LaunchAgent of the account or in tmux. OpenChamber takes the same steps with its port, and `~/.local/share/opencode` goes in the backup when the session history matters (see [backup.md](backup.md)).
 
 Other harnesses: same shape. A service on `127.0.0.1`, a `tailscale serve` rule, any paths to save. Terminal-only harnesses (e.g. Claude Code) are used over SSH on the server, in a persistent session like tmux.
 
@@ -606,18 +608,18 @@ One binary, two setups. In a terminal they ask what the flags leave out (role, o
 
 | Service | Role | Manager | Installed by |
 |---|---|---|---|
-| `corami-daemon` | server | systemd: user unit with linger, system unit with `User=` when user services are not available | `setup server`, step `daemon` |
+| `corami-daemon` | server | Linux: systemd user unit with linger, system unit with `User=` when user services are not available. macOS: launchd agent `dev.corami.daemon`, log in `~/.corami/logs/daemon.log` | `setup server`, step `daemon` |
 | HTTPS rule on port 7420 | server | `tailscale serve --bg` | `setup server`, step `serve` |
 | `corami-git-watch` | server and client | systemd (same scope as the daemon on the server, user on a Linux client), launchd agent `dev.corami.git-watch` on macOS, scheduled task `corami-git-watch` on Windows | both setups, step `git-watch` |
 | Mutagen daemon | client | user systemd unit `corami-mutagen` (`mutagen daemon run`) on Linux; `mutagen daemon register` on macOS (launchd agent `io.mutagen.mutagen`) and on Windows | `setup client`, step `mutagen-daemon` |
 
 `corami doctor` checks the git alignment service on every side and the Mutagen daemon service, with the command that installs them again as the remedy. It asks launchd whether the agent runs, not only whether it is loaded: an agent that cannot start is reported with its last exit code.
 
-`corami update` restarts the daemon and the git alignment service after replacing the binary. On macOS the launch agent is registered again, not restarted: `launchctl kickstart` reuses the launch constraint that Background Task Management attached to the previous binary, so an agent that changes binary can fail to start with `EX_CONFIG` (78). The update writes the plist again and runs `bootout` and `bootstrap`, as the setup does, then waits until the agent runs and reports the failure with its exit code and the command that repairs it. The Mutagen daemon runs the Mutagen binary, which only changes with the pinned version.
+`corami update` restarts the daemon and the git alignment service after replacing the binary. On macOS both launch agents are registered again, not restarted: `launchctl kickstart` reuses the launch constraint that Background Task Management attached to the previous binary, so an agent that changes binary can fail to start with `EX_CONFIG` (78). The update writes the plist again and runs `bootout` and `bootstrap`, as the setup does, then waits until the agent runs and reports the failure with its exit code and the command that repairs it. The Mutagen daemon runs the Mutagen binary, which only changes with the pinned version.
 
 ### Server setup
 
-`corami setup server [--owner <login>] [--hostname <name>] [--user <user>] [--firewall]`, Linux only. It runs as root: the account that owns the projects is created by the setup.
+`corami setup server [--owner <login>] [--hostname <name>] [--user <user>] [--firewall]`. On Linux it runs as root: the account that owns the projects is created by the setup. On macOS it runs as your account, not root: the daemon and the git alignment service are LaunchAgents of that account and the steps are the subset in `serverSteps('darwin')` (`preflight`, `tailscale`, `ssh`, `daemon`, `git-watch`, `serve`, `summary`). `--user` with another account, `--hostname`, `--auth-key` and `--firewall` are a `usage` error on macOS: the Tailscale app connects the Mac, and the account and the machine name are those of the Mac.
 
 1. `preflight`: OS and architecture, root or not.
 2. `packages`: minimal apt packages for Corami: `git`, `curl`, `unzip`, `ca-certificates`.
@@ -632,17 +634,29 @@ One binary, two setups. In a terminal they ask what the flags leave out (role, o
 
 Root keeps its own configuration with `server_user`, the account that owns the projects. A command that would write under the home of root on such a server (`project add`, `serve`, `setup git`) stops and says to run it as that account; `setup` and `update` run the steps of the account again as the account, and `doctor` reads.
 
+On macOS the steps are:
+
+1. `preflight`: the setup runs as the account of the Mac, not root; there is a graphical session (`launchctl print gui/<uid>`), so the login can start the LaunchAgents; the command line developer tools are there (`xcode-select -p`, because `which git` also finds the stub); the configured role is not `client` (a Mac is either the server or a client).
+2. `tailscale`: the Tailscale app is installed and connected (`tailscale status`); the setup checks and changes nothing, the login happens in the app. On macOS the CLI is found on the PATH, then in `/usr/local/bin`, `/opt/homebrew/bin` and inside the app, and runs with `TAILSCALE_BE_CLI=1`: the binary of the app, with a minimal environment, otherwise exits 0 without output.
+3. `ssh`: Remote Login is on (`launchctl print-disabled system` and a probe of port 22), and `~/.ssh/authorized_keys` exists; when it has no key, the detail says to add the key of each client with `ssh-copy-id`.
+4. `daemon`: `~/.corami/logs/daemon.log`, and the global config is written before the LaunchAgent starts, with `role: server`, `server_user` and the owner login. The agent runs as a standard process: `ProcessType: Background` would lower its priority.
+5. `git-watch`: the git alignment LaunchAgent, log in `~/.corami/logs/git-watch.log`.
+6. `serve`: `tailscale serve` for port 7420, as in the Linux steps.
+7. `summary`: the daemon of launchd is running and `/v1/health` answers on `http://127.0.0.1:7420`.
+
+Limits on a Mac server, for this version: the Tailscale open source `tailscaled`, which could run before login, is not supported; after a reboot the server comes back when someone logs in, and a closed laptop sleeps unless the energy settings keep it awake (`corami doctor` reports `macos.sleep`). Tailscale SSH is not available with the Tailscale app: clients reach the Mac with regular SSH over the tailnet (Remote Login with a key). The setup does not manage the firewall or the energy settings.
+
 Separate commands, not steps of the setup: `corami setup git` (SSH key of the server and remotes). Harness, toolchains and backup are the user's.
 
 Without a terminal the setup takes its options as flags. A non-interactive mode for cloud-init is an idea for the [v2](v2/README.md).
 
 ### Client setup
 
-`corami setup client [server] [--user <user>] [--no-mutagen]`. It stops at the first failed step. In a terminal the server can be left out: after the `tailscale` step the setup proposes the server already configured, then the online Linux peers of the tailnet where `/v1/health` answers, then asks for the name.
+`corami setup client [server] [--user <user>] [--no-mutagen]`. It stops at the first failed step. In a terminal the server can be left out: after the `tailscale` step the setup proposes the server already configured, then the online Linux and macOS peers of the tailnet where `/v1/health` answers, then asks for the name.
 
 1. `tailscale`: Tailscale installed and online. Corami does not install it on a client: the step fails with the remedy.
 2. `daemon`: `GET https://<server>:7420/v1/health`: certificate, reachability, version and owner login.
-3. `ssh`: `ssh <user>@<server> true` over Tailscale SSH, in batch mode. The user is `--user`, then the one the daemon announces in `user` (the account that owns the projects on the server), then `root`.
+3. `ssh`: `ssh <user>@<server> true` in batch mode, over Tailscale SSH on Linux or Remote Login on a Mac (the health answer carries `platform`). The user is `--user`, then the one the daemon announces in `user` (the account that owns the projects on the server), then `root`. When the server is a Mac and ssh fails, the remedy names Remote Login and `ssh-copy-id <user>@<mac>`.
 4. `mutagen`: Mutagen from `pinned-tools` in `~/.corami/bin`, unless already present. On Windows it must already be in the PATH.
 5. `mutagen-daemon`: the Mutagen daemon as a service (see the table), so that the sync sessions start again after a reboot without a mutagen command. A daemon started on demand is stopped first, because it holds the lock; on macOS a registration that points to another Mutagen binary is replaced.
 6. `config`: global config with `role: client`, `server_host`, `server_user` and the owner login.
@@ -656,7 +670,7 @@ The binaries of the release declare the tag (`--define` in the workflow); every 
 
 ## Test environment
 
-The server is tested on a real VPS with a public IP, the same one for all phases. The development Mac acts as the client. No local Docker containers. Rule: on the test VPS exactly what a user would do is done, without variables, flags or code paths dedicated to tests.
+The server is tested on a real VPS with a public IP, the same one for all phases, and on a Mac (see [Mac server](#mac-server)). The development Mac acts as the client. No local Docker containers. Rule: on the test VPS exactly what a user would do is done, without variables, flags or code paths dedicated to tests.
 
 ### Test VPS
 
@@ -665,6 +679,12 @@ The server is tested on a real VPS with a public IP, the same one for all phases
 - The address of the VPS does not enter the repository.
 - Access: root over SSH with a key on the public IP, until the firewall step of the setup closes it. From there Tailscale SSH is used. When both are lost, the provider console.
 - Tailscale with the normal interactive login, from an SSH session with a terminal (`ssh -t`).
+
+### Mac server
+
+- A second Mac on its own Tailscale node, reached over `ssh` with a key, never the development Mac: that one is the active client of a server, and changing its role would break its sync.
+- The account is the Mac user: it has admin in its groups (`corami doctor` reports it under `server.privileges`), and its graphical session owns the LaunchAgents.
+- Nothing is installed with a package manager: the Tailscale app is already there and connected, Remote Login is on, the command line developer tools are installed.
 
 ### Binary
 

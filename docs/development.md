@@ -25,7 +25,7 @@ Rule: the development version is tried by installing it in place of the official
 git clone git@github.com:tapeo/corami.git
 cd corami
 bun install
-bun run verify        # biome, tsc, test
+bun run verify        # biome, tsc, test, on Linux and macOS in CI
 ```
 
 ## Work cycle
@@ -51,7 +51,7 @@ The command (`scripts/dev-install.ts`):
 
 1. compiles `dist/corami` with `bun run bin`;
 2. installs it in place of `~/.corami/bin/corami`, where both the `corami` command in the PATH and the services point;
-3. restarts the services installed on this machine, `corami-daemon` and `corami-git-watch`, in the systemd scope they are installed in (user or system). On macOS it registers the launch agents again with `bootout` and `bootstrap`, because a restart after a change of binary can fail on the launch constraint of the previous one;
+3. restarts the services installed on this machine, `corami-daemon` and `corami-git-watch`, in the systemd scope they are installed in (user or system). On macOS it registers the launch agents again with `bootout` and `bootstrap`, because a restart after a change of binary can fail on the launch constraint of the previous one. The setup and `corami update` share the same `daemonSpec`, whose log is `~/.corami/logs/daemon.log`;
 4. lists the expected services that are not installed, with the command to install them.
 
 Example on a server:
@@ -103,6 +103,8 @@ cp dist/corami ~/.corami/bin/corami.new && mv -f ~/.corami/bin/corami.new ~/.cor
 launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/dev.corami.git-watch.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.corami.git-watch.plist
 ```
+
+On a Mac that is the server, the daemon has its own LaunchAgent `dev.corami.daemon`, log in `~/.corami/logs/daemon.log`, and the setup runs as your account, not root. The Mac server of the test environment is in `docs/architecture.md`, "Mac server".
 
 Windows, from PowerShell. A running executable is locked: first the scheduled task is stopped, then the copy, then the task starts again.
 

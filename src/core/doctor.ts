@@ -1,4 +1,5 @@
 import { run } from '@/core/exec.ts';
+import { tailscale } from '@/integrations/tailscale.ts';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'skip';
 
@@ -11,7 +12,7 @@ export interface CheckResult {
 }
 
 export async function checkTailscale(): Promise<CheckResult[]> {
-  const version = await run('tailscale', ['version']);
+  const version = await tailscale(['version']);
 
   if (!version.ok) {
     return [
@@ -24,7 +25,7 @@ export async function checkTailscale(): Promise<CheckResult[]> {
     ];
   }
 
-  const status = await run('tailscale', ['status', '--json']);
+  const status = await tailscale(['status', '--json']);
 
   if (!status.ok) {
     return [
@@ -66,7 +67,7 @@ export async function checkTailscale(): Promise<CheckResult[]> {
 }
 
 export async function checkServeRules(): Promise<CheckResult[]> {
-  const status = await run('tailscale', ['serve', 'status', '--json']);
+  const status = await tailscale(['serve', 'status', '--json']);
 
   if (!status.ok) {
     return [
@@ -204,7 +205,7 @@ function countEndpoints(value: unknown): number {
 }
 
 async function tailnetAddresses(): Promise<string[]> {
-  const result = await run('tailscale', ['status', '--json']);
+  const result = await tailscale(['status', '--json']);
 
   if (!result.ok) {
     return [];

@@ -140,6 +140,17 @@ describe('the fix of a failed ssh', () => {
       'Check that ssh works, and that the account owns the projects',
     );
   });
+
+  test('a Mac server points at Remote Login and ssh-copy-id', () => {
+    const output = '\nmatteo@mac: Permission denied (publickey).\n';
+
+    expect(sshFailureFix(output, 'darwin', 'matteo@mac.tail.ts.net')).toBe(
+      'On the Mac: turn on Remote Login in System Settings > General > Sharing, then add the key of this machine with ssh-copy-id matteo@mac.tail.ts.net. ssh said: matteo@mac: Permission denied (publickey).',
+    );
+    expect(sshFailureFix('\n', 'darwin', 'matteo@mac.tail.ts.net')).toBe(
+      'On the Mac: turn on Remote Login in System Settings > General > Sharing, then add the key of this machine with ssh-copy-id matteo@mac.tail.ts.net',
+    );
+  });
 });
 
 describe('what the policy does with root and the other accounts', () => {

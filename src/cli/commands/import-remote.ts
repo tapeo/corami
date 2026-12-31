@@ -35,6 +35,7 @@ export interface ServerFolderCheck {
   staging: string;
   folder: string;
   localHead: string;
+  platform?: string | undefined;
 }
 
 export async function checkServerFolder(state: ServerFolderCheck): Promise<void> {
@@ -47,8 +48,10 @@ export async function checkServerFolder(state: ServerFolderCheck): Promise<void>
   });
   const others = serverPathsOf(projects);
 
-  if (serverFolderOverlaps(state.serverPath, others)) {
-    const other = overlappingProject(state.serverPath, projects);
+  const platform = state.platform === 'darwin' ? 'darwin' : 'linux';
+
+  if (serverFolderOverlaps(state.serverPath, others, platform)) {
+    const other = overlappingProject(state.serverPath, projects, platform);
 
     throw new CoramiError({
       code: 'usage',
@@ -103,8 +106,9 @@ function unreadableFolder(path: string): CoramiError {
 function overlappingProject(
   serverPath: string,
   projects: Array<{ name: string; path: string }>,
+  platform: NodeJS.Platform,
 ): string | undefined {
-  return projects.find((entry) => serverFolderOverlaps(serverPath, [entry.path]))?.name;
+  return projects.find((entry) => serverFolderOverlaps(serverPath, [entry.path], platform))?.name;
 }
 
 export async function removeStaging(

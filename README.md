@@ -1,8 +1,8 @@
 # Corami
 
-![Corami: an always-on Linux server runs the agent, with projects, previews and git, while macOS, iOS, Windows and Linux clients keep a full local copy in two-way sync. Close the lid whenever: no commit needed, every save is already on the server.](docs/assets/corami-header-synced-no-commit.png)
+![Corami: an always-on server runs the agent, with projects, previews and git, while macOS, iOS, Windows and Linux clients keep a full local copy in two-way sync. Close the lid whenever: no commit needed, every save is already on the server.](docs/assets/corami-header-synced-no-commit.png)
 
-Coding agents need a machine that never sleeps. You need the code on the computer in front of you. Corami gives you both: the agent runs on an always-on Linux server, and each of your computers keeps a real copy of the code on its own disk, synced with the server in both directions.
+Coding agents need a machine that never sleeps. You need the code on the computer in front of you. Corami gives you both: the agent runs on an always-on server, a small Linux VPS or a Mac that stays on, and each of your computers keeps a real copy of the code on its own disk, synced with the server in both directions.
 
 Corami is the host, not the agent: you install OpenCode, Claude Code, Codex or any other harness on the server.
 
@@ -17,10 +17,10 @@ Corami is the host, not the agent: you install OpenCode, Claude Code, Codex or a
 
 ## Try it
 
-You need a Linux server (a small VPS is fine), a [Tailscale](https://tailscale.com) account, free for personal use, and a laptop.
+You need a server (a small Linux VPS is fine, or a Mac that stays on and logged in), a [Tailscale](https://tailscale.com) account, free for personal use, and a laptop.
 
 ```bash
-# on the server, as root
+# on the server: as root on Linux, as your account on macOS
 curl -fsSL https://github.com/tapeo/corami/releases/latest/download/install.sh | sh
 
 # on the laptop, signed in to the same Tailscale account
@@ -36,11 +36,11 @@ The [quick start](docs/quickstart.md) goes through it step by step, then adds yo
 ## How it works
 
 ```
-                 ┌──────────────── Linux server (always on) ────────────────────┐
+                 ┌─────────────── server (always on) ─────────────────────────┐
                  │ corami daemon · projects (source of truth) · previews        │
                  │ your agent                                                   │
                  └──────▲──────────────────▲────────────────────▲───────────────┘
-                        │ Tailscale        │ Tailscale SSH      │
+                        │ Tailscale        │ SSH on the tailnet │
                         │ (HTTPS)          │ (Mutagen)          │
    phone ───────────────┘      macOS ──────┘       Linux/Windows┘
    browser: agent UI,           synced copy,         synced copy,
@@ -48,14 +48,14 @@ The [quick start](docs/quickstart.md) goes through it step by step, then adds yo
 ```
 
 - **One binary.** `corami` is the CLI on every machine and the daemon on the server.
-- **Sync.** Files travel with [Mutagen](https://mutagen.io) over Tailscale SSH. A conflict that cannot be solved without losing data is held and reported, never overwritten. Dependencies and build outputs (`node_modules`, `build`, `Pods`...) stay out of the sync and each machine regenerates them. Everything else syncs, keys and env files included: keeping a secret off the machines is a decision made in the project, not by Corami.
+- **Sync.** Files travel with [Mutagen](https://mutagen.io) over SSH on the tailnet: Tailscale SSH on Linux, Remote Login with a key on macOS. A conflict that cannot be solved without losing data is held and reported, never overwritten. Dependencies and build outputs (`node_modules`, `build`, `Pods`...) stay out of the sync and each machine regenerates them. Everything else syncs, keys and env files included: keeping a secret off the machines is a decision made in the project, not by Corami.
 - **Private.** Nothing is on the public internet: the server, the agent and the previews are reachable only through your Tailscale network.
 - **Builds on a client.** When only a client can do it (Xcode, a simulator, a phone on USB), the agent runs the command there over SSH, in the synced copy. What the agent may run is decided by the permissions of the harness.
 - **Scriptable.** Every command takes `--json`, the default without a terminal.
 
 ## Status
 
-Early: it works end to end on a real VPS with a macOS client. Binaries and updates come from the [GitHub releases](https://github.com/tapeo/corami/releases), and `corami update` keeps every machine current.
+Early: it works end to end on a real VPS with a macOS client. A Mac can be the server too: it runs the daemon as a LaunchAgent of your account, and after a reboot it comes back when someone logs in. Binaries and updates come from the [GitHub releases](https://github.com/tapeo/corami/releases), and `corami update` keeps every machine current.
 
 ## Documentation
 

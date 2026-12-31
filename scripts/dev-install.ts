@@ -5,6 +5,7 @@ import { paths, readGlobalConfig } from '@/core/config.ts';
 import { run } from '@/core/exec.ts';
 import { replaceBinary } from '@/core/release.ts';
 import {
+  daemonSpec,
   gitWatchSpec,
   launchAgentPath,
   refreshService,
@@ -28,12 +29,7 @@ const role = (await readGlobalConfig().catch(() => undefined))?.role;
 
 const services: Array<{ spec: ServiceSpec; fix: string; expected: boolean }> = [
   {
-    spec: {
-      name: 'corami-daemon',
-      description: 'Corami daemon',
-      binary: target,
-      args: ['daemon'],
-    },
+    spec: daemonSpec(target),
     fix: 'corami setup server --step daemon',
     expected: role === 'server',
   },

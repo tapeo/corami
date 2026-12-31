@@ -8,7 +8,15 @@ export interface TailnetPeer {
 }
 
 export function roleChoices(platform: string): Role[] {
-  return platform === 'linux' ? ['server', 'client'] : ['client'];
+  if (platform === 'linux') {
+    return ['server', 'client'];
+  }
+
+  if (platform === 'darwin') {
+    return ['client', 'server'];
+  }
+
+  return ['client'];
 }
 
 export function defaultRole(platform: string, configured: Role | undefined): Role {
@@ -23,7 +31,12 @@ export function defaultRole(platform: string, configured: Role | undefined): Rol
 
 export function serverCandidates(peers: TailnetPeer[]): string[] {
   return peers
-    .filter((peer) => peer.online && peer.os === 'linux' && peer.dnsName !== '')
+    .filter(
+      (peer) =>
+        peer.online &&
+        (peer.os === 'linux' || peer.os.toLowerCase() === 'macos') &&
+        peer.dnsName !== '',
+    )
     .sort((left, right) => {
       const leftCorami = left.hostName.startsWith('corami') ? 0 : 1;
       const rightCorami = right.hostName.startsWith('corami') ? 0 : 1;

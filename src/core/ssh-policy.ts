@@ -171,7 +171,7 @@ function sshAccountOf(value: unknown): SshAccount[] {
   return [{ name: value.name, rootThrough: groups }];
 }
 
-export function sshFailureFix(sshOutput: string): string {
+export function sshFailureFix(sshOutput: string, platform?: string, target?: string): string {
   const checkUrl = TAILSCALE_CHECK_URL.exec(sshOutput)?.[1];
 
   if (checkUrl !== undefined) {
@@ -184,6 +184,13 @@ export function sshFailureFix(sshOutput: string): string {
     .filter((line) => line !== '')
     .slice(0, 2)
     .join(' ');
+
+  if (platform === 'darwin') {
+    const address = target === undefined ? '<user>@<mac>' : target;
+    const advice = `On the Mac: turn on Remote Login in System Settings > General > Sharing, then add the key of this machine with ssh-copy-id ${address}`;
+
+    return sshSaid === '' ? advice : `${advice}. ssh said: ${sshSaid}`;
+  }
 
   if (sshSaid === '') {
     return SSH_ADVICE;

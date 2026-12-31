@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { servedTargets } from '@/integrations/tailscale.ts';
+import {
+  pickTailscaleCli,
+  servedTargets,
+  tailscaleCliCandidates,
+  tailscaleEnv,
+} from '@/integrations/tailscale.ts';
 
 describe('servedTargets', () => {
   const status = {
@@ -40,5 +45,47 @@ describe('servedTargets', () => {
     };
 
     expect(servedTargets(text)).toEqual([]);
+  });
+});
+
+describe('the tailscale command line', () => {
+  test('on macOS it also looks where the app puts the binary and asks for the CLI mode', () => {
+    expect(tailscaleCliCandidates('darwin')).toEqual([
+      '/usr/local/bin/tailscale',
+      '/opt/homebrew/bin/tailscale',
+      '/Applications/Tailscale.app/Contents/MacOS/tailscale',
+    ]);
+    expect(tailscaleCliCandidates('linux')).toEqual([]);
+    expect(tailscaleEnv('darwin')).toEqual({ TAILSCALE_BE_CLI: '1' });
+    expect(tailscaleEnv('linux')).toEqual({});
+  });
+
+  test('the one on the PATH wins, then the first candidate that exists', () => {
+    expect(
+      pickTailscaleCli({
+        platform: 'darwin',
+        onPath: '/opt/custom/tailscale',
+        exists: () => true,
+      }),
+    ).toBe('/opt/custom/tailscale');
+
+    expect(
+      pickTailscaleCli({
+        platform: 'darwin',
+        exists: (path) => path === '/Applications/Tailscale.app/Contents/MacOS/tailscale',
+      }),
+    ).toBe('/Applications/Tailscale.app/Contents/MacOS/tailscale');
+
+    expect(
+      pickTailscaleCli({
+        platform: 'darwin',
+        exists: (path) => path === '/opt/homebrew/bin/tailscale',
+      }),
+    ).toBe('/opt/homebrew/bin/tailscale');
+  });
+
+  test('nothing found leaves the name to the PATH', () => {
+    expect(pickTailscaleCli({ platform: 'darwin', exists: () => false })).toBeUndefined();
+    expect(pickTailscaleCli({ platform: 'linux', exists: () => true })).toBeUndefined();
   });
 });

@@ -13,6 +13,7 @@ import {
 } from '@/core/git-follow.ts';
 import { mutagenDaemonSpec } from '@/integrations/mutagen.ts';
 import {
+  daemonSpec,
   describeLaunchdState,
   gitWatchSpec,
   parseLaunchdPrint,
@@ -164,6 +165,19 @@ describe('service files', () => {
     expect(plist).toContain('<string>/usr/local/bin/corami</string>');
     expect(plist).toContain('<string>git</string>');
     expect(plist).toContain('<string>watch</string>');
+    expect(plist).toContain('<string>Background</string>');
+  });
+
+  test('the daemon runs as a standard process with its log in the home', () => {
+    const daemon = daemonSpec('/usr/local/bin/corami');
+    const plist = renderLaunchAgent(daemon);
+
+    expect(daemon.name).toBe('corami-daemon');
+    expect(daemon.args).toEqual(['daemon']);
+    expect(daemon.logFile).toBe(`${join(homedir(), '.corami', 'logs', 'daemon.log')}`);
+    expect(plist).toContain('dev.corami.daemon');
+    expect(plist).toContain('<string>Standard</string>');
+    expect(plist).not.toContain('<string>Background</string>');
   });
 
   test('launch agent escapes xml', () => {

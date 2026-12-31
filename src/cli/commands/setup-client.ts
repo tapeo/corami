@@ -290,7 +290,11 @@ async function stepSsh(context: ClientContext): Promise<StepResult> {
       step: 'ssh',
       status: 'failed',
       summary: `SSH over Tailscale failed for ${target}`,
-      detail: sshFailureFix(`${ssh.stderr}\n${ssh.stdout}`),
+      detail: sshFailureFix(
+        `${ssh.stderr}\n${ssh.stdout}`,
+        typeof context.health?.platform === 'string' ? context.health.platform : undefined,
+        target,
+      ),
     };
   }
 

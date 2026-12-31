@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-
+import { serverSteps } from '@/core/server-user.ts';
 import {
   defaultRole,
   isTailnetOnlyFirewall,
@@ -19,21 +19,38 @@ const STATUS = {
     b: { DNSName: 'build.tail1a2b3c.ts.net.', HostName: 'build', OS: 'linux', Online: true },
     c: { DNSName: 'old.tail1a2b3c.ts.net.', HostName: 'old', OS: 'linux', Online: false },
     d: { DNSName: 'corami.tail1a2b3c.ts.net.', HostName: 'corami', OS: 'linux', Online: true },
+    e: { DNSName: 'studio.tail1a2b3c.ts.net.', HostName: 'studio', OS: 'macOS', Online: true },
   },
 };
 
 describe('setup roles', () => {
-  test('offers the server only on Linux', () => {
+  test('offers the server on Linux and macOS, Windows is only a client', () => {
     expect(roleChoices('linux')).toEqual(['server', 'client']);
-    expect(roleChoices('darwin')).toEqual(['client']);
+    expect(roleChoices('darwin')).toEqual(['client', 'server']);
     expect(roleChoices('win32')).toEqual(['client']);
   });
 
-  test('proposes the role already configured, else the server on Linux', () => {
+  test('proposes the role already configured, else the server on Linux and the client on macOS', () => {
     expect(defaultRole('linux', undefined)).toBe('server');
     expect(defaultRole('linux', 'client')).toBe('client');
     expect(defaultRole('darwin', undefined)).toBe('client');
-    expect(defaultRole('darwin', 'server')).toBe('client');
+    expect(defaultRole('darwin', 'server')).toBe('server');
+    expect(defaultRole('win32', 'server')).toBe('client');
+  });
+
+  test('the server steps of macOS leave out the Linux ones', () => {
+    expect(serverSteps('darwin')).toEqual([
+      'preflight',
+      'tailscale',
+      'ssh',
+      'daemon',
+      'git-watch',
+      'serve',
+      'summary',
+    ]);
+    expect(serverSteps('linux')).toContain('packages');
+    expect(serverSteps('linux')).toContain('firewall');
+    expect(serverSteps('linux')).not.toContain('ssh');
   });
 });
 
@@ -41,7 +58,7 @@ describe('server discovery', () => {
   test('reads the peers of the tailnet', () => {
     const peers = readPeers(STATUS);
 
-    expect(peers).toHaveLength(4);
+    expect(peers).toHaveLength(5);
     expect(peers).toContainEqual({
       dnsName: 'build.tail1a2b3c.ts.net',
       hostName: 'build',
@@ -51,10 +68,11 @@ describe('server discovery', () => {
     expect(readPeers({})).toEqual([]);
   });
 
-  test('keeps online Linux peers, the corami ones first', () => {
+  test('keeps online Linux and macOS peers, the corami ones first', () => {
     expect(serverCandidates(readPeers(STATUS))).toEqual([
       'corami.tail1a2b3c.ts.net',
       'build.tail1a2b3c.ts.net',
+      'studio.tail1a2b3c.ts.net',
     ]);
   });
 });
